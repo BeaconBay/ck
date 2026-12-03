@@ -60,7 +60,7 @@
     "claude"
   ],
   "dependencies": {
-    "tar": "^7.5.15"
+    "tar": "^8.1.0"
   },
   "publishConfig": {
     "access": "public"
