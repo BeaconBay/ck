@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- **`--index` backfills embeddings on chunk-only indexes**: an unchanged file whose sidecar chunks carry no embeddings (e.g. an index created by `--lex`) is now reprocessed when embeddings are requested, instead of being reported as up to date while `--sem` keeps failing with "No embeddings found".
+
 ### Added
 - **Mojo language support**: `.mojo` files are detected as Mojo and chunked with the `tree-sitter-mojo` grammar — `fn` functions become Function chunks, methods inside types become Method chunks with struct/trait ancestry, and `struct`, `enum`, `union`, `trait`, and `extension` declarations become Class chunks (decorators such as `@value` are kept with their definition).
 
