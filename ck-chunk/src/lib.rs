@@ -2476,23 +2476,22 @@ fn util() -> Int64:
         let chunks = chunk_language(mojo_code, ParseableLanguage::Mojo).unwrap();
 
         assert!(
-            chunks.iter().any(|chunk| chunk.chunk_type == ChunkType::Class
-                && chunk.text.contains("struct Greeter")
-                && chunk.text.contains("@value"))
+            chunks
+                .iter()
+                .any(|chunk| chunk.chunk_type == ChunkType::Class
+                    && chunk.text.contains("struct Greeter")
+                    && chunk.text.contains("@value"))
         );
-        assert!(
-            chunks.iter().any(|chunk| chunk.chunk_type == ChunkType::Class
-                && chunk.text.contains("trait Runner"))
-        );
+        assert!(chunks.iter().any(
+            |chunk| chunk.chunk_type == ChunkType::Class && chunk.text.contains("trait Runner")
+        ));
         assert!(chunks.iter().any(|chunk| {
             chunk.chunk_type == ChunkType::Function && chunk.text.contains("fn util")
         }));
 
         let method_chunk = chunks
             .iter()
-            .find(|chunk| {
-                chunk.chunk_type == ChunkType::Method && chunk.text.contains("fn greet")
-            })
+            .find(|chunk| chunk.chunk_type == ChunkType::Method && chunk.text.contains("fn greet"))
             .expect("method chunk present");
         assert_eq!(method_chunk.metadata.ancestry, vec!["Greeter".to_string()]);
 

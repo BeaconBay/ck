@@ -434,7 +434,9 @@ fn util() -> Int64:
 
         let mut parser = Parser::new();
         let ts_language = tree_sitter_language(ParseableLanguage::Mojo).expect("mojo language");
-        parser.set_language(&ts_language).expect("set mojo language");
+        parser
+            .set_language(&ts_language)
+            .expect("set mojo language");
         let tree = parser.parse(source, None).expect("parse mojo source");
 
         let chunks = chunk_with_queries(ParseableLanguage::Mojo, ts_language, &tree, source)
@@ -451,12 +453,10 @@ fn util() -> Int64:
             chunk.chunk_type == ChunkType::Function && chunk.text.contains("fn util")
         }));
 
-        // Methods capture as @definition.function at query level; the
-        // Method chunk type is derived later from ancestry.
         let method_chunk = chunks
             .iter()
             .find(|chunk| {
-                chunk.chunk_type == ChunkType::Function && chunk.text.contains("fn greet")
+                chunk.chunk_type == ChunkType::Method && chunk.text.contains("fn greet")
             })
             .expect("method chunk present");
         assert_eq!(method_chunk.metadata.ancestry, vec!["Greeter".to_string()]);
