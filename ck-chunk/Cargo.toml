@@ -30,6 +30,7 @@ tree-sitter-zig = { workspace = true }
 tree-sitter-dart = { workspace = true }
 tree-sitter-elixir = { workspace = true }
 tree-sitter-md = { workspace = true }
+tree-sitter-mojo = { workspace = true }
 tracing = { workspace = true }
 
 [features]
