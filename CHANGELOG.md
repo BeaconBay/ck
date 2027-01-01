@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Mojo language support**: `.mojo` files are detected as Mojo and chunked with the `tree-sitter-mojo` grammar — `fn` functions become Function chunks, methods inside types become Method chunks with struct/trait ancestry, and `struct`, `enum`, `union`, `trait`, and `extension` declarations become Class chunks (decorators such as `@value` are kept with their definition).
+
 ## [0.8.1] - 2026-10-11
 
 This is the first published 0.8 release. The 0.8.0 build attempt stopped before

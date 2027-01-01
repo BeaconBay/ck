@@ -255,6 +255,7 @@ fn builtin_query(language: ParseableLanguage) -> Option<&'static str> {
         ParseableLanguage::Elixir => Some(include_str!("../queries/elixir/tags.scm")),
 
         ParseableLanguage::Markdown => Some(include_str!("../queries/markdown/tags.scm")),
+        ParseableLanguage::Mojo => Some(include_str!("../queries/mojo/tags.scm")),
     }
 }
 
@@ -410,6 +411,53 @@ def top_level():
             })
             .expect("top level chunk");
         assert!(top_level_chunk.metadata.ancestry.is_empty());
+    }
+
+    #[test]
+    fn mojo_queries_capture_core_constructs() {
+        let source = r#"
+@value
+struct Greeter(String):
+    var name: String
+
+    fn greet(self) -> String:
+        return self.name
+
+
+trait Runner:
+    fn run(self): ...
+
+
+fn util() -> Int64:
+    return 1
+"#;
+
+        let mut parser = Parser::new();
+        let ts_language = tree_sitter_language(ParseableLanguage::Mojo).expect("mojo language");
+        parser
+            .set_language(&ts_language)
+            .expect("set mojo language");
+        let tree = parser.parse(source, None).expect("parse mojo source");
+
+        let chunks = chunk_with_queries(ParseableLanguage::Mojo, ts_language, &tree, source)
+            .expect("query execution")
+            .expect("query should be available");
+
+        assert!(chunks.iter().any(|chunk| {
+            chunk.chunk_type == ChunkType::Class && chunk.text.contains("struct Greeter")
+        }));
+        assert!(chunks.iter().any(|chunk| {
+            chunk.chunk_type == ChunkType::Class && chunk.text.contains("trait Runner")
+        }));
+        assert!(chunks.iter().any(|chunk| {
+            chunk.chunk_type == ChunkType::Function && chunk.text.contains("fn util")
+        }));
+
+        let method_chunk = chunks
+            .iter()
+            .find(|chunk| chunk.chunk_type == ChunkType::Method && chunk.text.contains("fn greet"))
+            .expect("method chunk present");
+        assert_eq!(method_chunk.metadata.ancestry, vec!["Greeter".to_string()]);
     }
 
     #[test]

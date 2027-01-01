@@ -414,6 +414,7 @@ dependencies = [
  "tree-sitter-go",
  "tree-sitter-haskell",
  "tree-sitter-md",
+ "tree-sitter-mojo",
  "tree-sitter-python",
  "tree-sitter-ruby",
  "tree-sitter-rust",
@@ -4135,6 +4136,16 @@ name = "tree-sitter-md"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2efd398be546456c814598ee56c0f51769a77241511b4a58077815d120afa882"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-mojo"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c5bcfa52d7cf2c57b1912f39251b63b77720e5119da30997e0d7a63cc0c5b577"
 dependencies = [
  "cc",
  "tree-sitter-language",

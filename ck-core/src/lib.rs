@@ -57,6 +57,7 @@ pub enum Language {
     Elixir,
     Markdown,
     Pdf,
+    Mojo,
 }
 
 impl Language {
@@ -83,6 +84,7 @@ impl Language {
             "ex" | "exs" => Some(Language::Elixir),
             "md" | "markdown" | "mdx" => Some(Language::Markdown),
             "pdf" => Some(Language::Pdf),
+            "mojo" => Some(Language::Mojo),
             _ => None,
         }
     }
@@ -116,6 +118,7 @@ impl std::fmt::Display for Language {
             Language::Elixir => "elixir",
             Language::Markdown => "markdown",
             Language::Pdf => "pdf",
+            Language::Mojo => "mojo",
         };
         write!(f, "{name}")
     }
@@ -1267,6 +1270,7 @@ mod tests {
         assert_eq!(Language::from_extension("kts"), Some(Language::Kotlin));
         assert_eq!(Language::from_extension("ex"), Some(Language::Elixir));
         assert_eq!(Language::from_extension("exs"), Some(Language::Elixir));
+        assert_eq!(Language::from_extension("mojo"), Some(Language::Mojo));
         assert_eq!(Language::from_extension("unknown"), None);
     }
 
@@ -1297,6 +1301,8 @@ mod tests {
         assert_eq!(Language::from_extension("EX"), Some(Language::Elixir));
         assert_eq!(Language::from_extension("EXS"), Some(Language::Elixir));
         assert_eq!(Language::from_extension("PDF"), Some(Language::Pdf));
+        assert_eq!(Language::from_extension("MOJO"), Some(Language::Mojo));
+        assert_eq!(Language::from_extension("Mojo"), Some(Language::Mojo));
 
         // Test mixed case extensions
         assert_eq!(Language::from_extension("Rs"), Some(Language::Rust));
