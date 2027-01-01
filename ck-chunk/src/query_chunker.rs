@@ -455,9 +455,7 @@ fn util() -> Int64:
 
         let method_chunk = chunks
             .iter()
-            .find(|chunk| {
-                chunk.chunk_type == ChunkType::Method && chunk.text.contains("fn greet")
-            })
+            .find(|chunk| chunk.chunk_type == ChunkType::Method && chunk.text.contains("fn greet"))
             .expect("method chunk present");
         assert_eq!(method_chunk.metadata.ancestry, vec!["Greeter".to_string()]);
     }
