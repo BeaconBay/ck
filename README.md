@@ -299,6 +299,7 @@ ck --inspect --model bge-small src/main.rs  # Test different models
 | Haskell | ✅ | ✅ | ✅ Functions, types, instances |
 | C# | ✅ | ✅ | ✅ Classes, interfaces, methods |
 | Dart | ✅ | ✅ | ✅ Classes, mixins, methods |
+| Mojo | ✅ | ✅ | ✅ Functions, structs, traits, enums, unions, extensions |
 
 **Text Formats:** JSON, YAML, TOML, XML, HTML, CSS, shell scripts, SQL, log files, config files, and any other text format.
 

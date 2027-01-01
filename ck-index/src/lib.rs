@@ -809,6 +809,21 @@ pub async fn smart_update_index_with_progress(
     .await
 }
 
+/// Whether the sidecar at `sidecar_path` still needs embeddings computed:
+/// it is missing/unreadable, or any chunk has no embedding (or one whose
+/// dimension differs from `expected_dim`). A chunk-only index created by a
+/// lexical pass has `embedding: None` on every chunk; without this check
+/// such files look "up to date" forever and semantic search stays broken.
+fn sidecar_needs_embeddings(sidecar_path: &Path, expected_dim: Option<usize>) -> bool {
+    let Ok(entry) = load_index_entry(sidecar_path) else {
+        return true;
+    };
+    entry.chunks.iter().any(|chunk| match &chunk.embedding {
+        None => true,
+        Some(embedding) => expected_dim.is_some_and(|dim| embedding.len() != dim),
+    })
+}
+
 /// Enhanced indexing with detailed embedding progress
 pub async fn smart_update_index_with_detailed_progress(
     path: &Path,
@@ -943,8 +958,26 @@ pub async fn smart_update_index_with_detailed_progress(
             };
             let fs_size = fs_meta.len();
 
+            // An unchanged file is only up to date for an embedding pass if
+            // its existing sidecar already carries embeddings on every
+            // chunk; a chunk-only (lexical) index must be backfilled.
+            let sidecar_needs_backfill = |file_path: &Path| {
+                if !compute_embeddings {
+                    return false;
+                }
+                let standard_path = path_utils::to_standard_path(file_path, &repo_root);
+                let sidecar_path =
+                    path_utils::get_sidecar_path_for_standard_path(&index_dir, &standard_path);
+                let expected_dim = resolved_model.as_ref().map(|(_, config)| config.dimensions);
+                sidecar_needs_embeddings(&sidecar_path, expected_dim)
+            };
+
             if fs_last_modified == metadata.last_modified && fs_size == metadata.size {
-                stats.files_up_to_date += 1;
+                if sidecar_needs_backfill(&file_path) {
+                    files_to_update.push(file_path);
+                } else {
+                    stats.files_up_to_date += 1;
+                }
                 continue;
             }
 
@@ -958,6 +991,10 @@ pub async fn smart_update_index_with_detailed_progress(
 
             if hash != metadata.hash {
                 stats.files_modified += 1;
+                files_to_update.push(file_path);
+            } else if sidecar_needs_backfill(&file_path) {
+                // Content unchanged, but embeddings are missing: queue for
+                // backfill (second pass refreshes manifest metadata too).
                 files_to_update.push(file_path);
             } else {
                 stats.files_up_to_date += 1;
@@ -1967,6 +2004,113 @@ mod tests {
         assert_eq!(stats4.files_added, 1);
         assert_eq!(stats4.files_up_to_date, 1);
         assert_eq!(stats4.files_indexed, 1);
+    }
+
+    fn entry_with_embeddings(embeddings: Vec<Option<Vec<f32>>>) -> IndexEntry {
+        IndexEntry {
+            metadata: FileMetadata {
+                path: PathBuf::from("file1.txt"),
+                hash: "hash".to_string(),
+                last_modified: 0,
+                size: 0,
+            },
+            chunks: embeddings
+                .into_iter()
+                .map(|embedding| ChunkEntry {
+                    span: Span {
+                        byte_start: 0,
+                        byte_end: 1,
+                        line_start: 0,
+                        line_end: 0,
+                    },
+                    embedding,
+                    chunk_type: None,
+                    breadcrumb: None,
+                    ancestry: None,
+                    byte_length: None,
+                    estimated_tokens: None,
+                    leading_trivia: None,
+                    trailing_trivia: None,
+                    chunk_hash: None,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn test_sidecar_needs_embeddings() {
+        let temp_dir = TempDir::new().unwrap();
+        let sidecar_path = temp_dir.path().join("file1.txt.ck");
+
+        // Missing sidecar needs backfill.
+        assert!(sidecar_needs_embeddings(&sidecar_path, Some(384)));
+
+        // Chunk-only entry (lexical pass) needs backfill.
+        save_index_entry(&sidecar_path, &entry_with_embeddings(vec![None])).unwrap();
+        assert!(sidecar_needs_embeddings(&sidecar_path, Some(384)));
+
+        // Fully embedded entry at the expected dimension does not.
+        save_index_entry(
+            &sidecar_path,
+            &entry_with_embeddings(vec![Some(vec![0.0; 384]), Some(vec![0.0; 384])]),
+        )
+        .unwrap();
+        assert!(!sidecar_needs_embeddings(&sidecar_path, Some(384)));
+
+        // Wrong-dimension embedding needs backfill.
+        save_index_entry(
+            &sidecar_path,
+            &entry_with_embeddings(vec![Some(vec![0.0; 8])]),
+        )
+        .unwrap();
+        assert!(sidecar_needs_embeddings(&sidecar_path, Some(384)));
+
+        // No chunks: nothing to embed.
+        save_index_entry(&sidecar_path, &entry_with_embeddings(vec![])).unwrap();
+        assert!(!sidecar_needs_embeddings(&sidecar_path, Some(384)));
+    }
+
+    /// Regression test: a chunk-only index (from `--lex`, i.e.
+    /// `compute_embeddings=false`) must be backfilled by a later
+    /// embedding pass instead of being reported as up to date.
+    /// Runs only without the fastembed feature, where the embedder is the
+    /// offline dummy; with fastembed it would download a real model.
+    #[cfg(not(feature = "fastembed"))]
+    #[tokio::test]
+    async fn test_smart_update_backfills_chunk_only_index() {
+        let temp_dir = TempDir::new().unwrap();
+        let test_path = temp_dir.path();
+        fs::write(test_path.join("file1.txt"), "initial content").unwrap();
+
+        let file_options = ck_core::FileCollectionOptions {
+            respect_gitignore: true,
+            use_ckignore: true,
+            exclude_patterns: vec![],
+            show_hidden: false,
+        };
+
+        // Lexical pass: chunks only, no embeddings.
+        let stats1 = smart_update_index(test_path, false, &file_options)
+            .await
+            .unwrap();
+        assert_eq!(stats1.files_indexed, 1);
+        assert_eq!(get_index_stats(test_path).unwrap().embedded_chunks, 0);
+
+        // Embedding pass must reprocess the unchanged file, not no-op.
+        let stats2 = smart_update_index(test_path, true, &file_options)
+            .await
+            .unwrap();
+        assert_eq!(stats2.files_up_to_date, 0);
+        assert_eq!(stats2.files_indexed, 1);
+        assert!(stats2.chunks_embedded > 0);
+        assert!(get_index_stats(test_path).unwrap().embedded_chunks > 0);
+
+        // Fully embedded and unchanged: fast path still no-ops.
+        let stats3 = smart_update_index(test_path, true, &file_options)
+            .await
+            .unwrap();
+        assert_eq!(stats3.files_up_to_date, 1);
+        assert_eq!(stats3.files_indexed, 0);
     }
 
     #[test]

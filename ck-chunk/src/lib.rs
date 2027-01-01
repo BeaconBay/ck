@@ -144,6 +144,8 @@ pub enum ParseableLanguage {
     Elixir,
 
     Markdown,
+
+    Mojo,
 }
 
 impl std::fmt::Display for ParseableLanguage {
@@ -166,6 +168,7 @@ impl std::fmt::Display for ParseableLanguage {
             ParseableLanguage::Elixir => "elixir",
 
             ParseableLanguage::Markdown => "markdown",
+            ParseableLanguage::Mojo => "mojo",
         };
         write!(f, "{name}")
     }
@@ -193,6 +196,8 @@ impl TryFrom<ck_core::Language> for ParseableLanguage {
             ck_core::Language::Elixir => Ok(ParseableLanguage::Elixir),
 
             ck_core::Language::Markdown => Ok(ParseableLanguage::Markdown),
+
+            ck_core::Language::Mojo => Ok(ParseableLanguage::Mojo),
 
             _ => Err(anyhow::anyhow!(
                 "Language {lang:?} is not supported for parsing"
@@ -394,6 +399,7 @@ pub(crate) fn tree_sitter_language(language: ParseableLanguage) -> Result<tree_s
         ParseableLanguage::Elixir => tree_sitter_elixir::LANGUAGE,
 
         ParseableLanguage::Markdown => unreachable!("Handled above via early return"),
+        ParseableLanguage::Mojo => tree_sitter_mojo::LANGUAGE,
     };
 
     Ok(ts_language.into())
@@ -1015,6 +1021,15 @@ fn chunk_type_for_node(
         // Elixir uses "call" nodes for defmodule, def, defp, etc.
         // We handle this specially via query-based chunking
         ParseableLanguage::Elixir => matches!(kind, "call" | "do_block"),
+        ParseableLanguage::Mojo => matches!(
+            kind,
+            "function_definition"
+                | "struct_definition"
+                | "enum_definition"
+                | "union_definition"
+                | "trait_definition"
+                | "extension_definition"
+        ),
         ParseableLanguage::Markdown => matches!(
             kind,
             "atx_heading"
@@ -1087,7 +1102,12 @@ fn classify_chunk_kind(kind: &str) -> ChunkType {
         | "enum_declaration"
         | "union_declaration"
         | "opaque_declaration"
-        | "error_set_declaration" => ChunkType::Class,
+        | "error_set_declaration"
+        | "struct_definition"
+        | "enum_definition"
+        | "union_definition"
+        | "trait_definition"
+        | "extension_definition" => ChunkType::Class,
         "method_definition" | "method_declaration" | "defmacro" => ChunkType::Method,
         "data_type"
         | "newtype"
@@ -1354,6 +1374,12 @@ fn adjust_node_for_language(
             }
             node
         }
+        // Mojo decorators wrap their definition in a decorated_definition
+        // node; expand to it so `@value struct S` keeps its decorator.
+        ParseableLanguage::Mojo => match node.parent() {
+            Some(parent) if parent.kind() == "decorated_definition" => parent,
+            _ => node,
+        },
         _ => node,
     }
 }
@@ -1428,7 +1454,7 @@ fn should_attach_leading_trivia(language: ParseableLanguage, node: &tree_sitter:
         ParseableLanguage::Rust => {
             matches!(kind, "line_comment" | "block_comment" | "attribute_item")
         }
-        ParseableLanguage::Python => kind == "decorator",
+        ParseableLanguage::Python | ParseableLanguage::Mojo => kind == "decorator",
         ParseableLanguage::TypeScript | ParseableLanguage::JavaScript => kind == "decorator",
         ParseableLanguage::C | ParseableLanguage::Cpp | ParseableLanguage::Markdown => {
             kind == "comment"
@@ -1524,6 +1550,9 @@ fn display_name_for_node(
     match language {
         ParseableLanguage::Rust => rust_display_name(node, source, chunk_type),
         ParseableLanguage::Python => find_identifier(node, source, &["identifier"]),
+        ParseableLanguage::Mojo => {
+            find_identifier(node, source, &["identifier", "backtick_identifier"])
+        }
         ParseableLanguage::TypeScript | ParseableLanguage::JavaScript => find_identifier(
             node,
             source,
@@ -1916,6 +1945,16 @@ fn is_method_context(node: tree_sitter::Node<'_>, language: ParseableLanguage) -
 
         ParseableLanguage::Elixir => false, // Elixir doesn't have class-based methods
         ParseableLanguage::Markdown => false,
+        ParseableLanguage::Mojo => ancestor_has_kind(
+            node,
+            &[
+                "struct_definition",
+                "enum_definition",
+                "union_definition",
+                "trait_definition",
+                "extension_definition",
+            ],
+        ),
     }
 }
 
@@ -2410,6 +2449,73 @@ async def async_helper():
 ";
 
         assert_query_parity(ParseableLanguage::Python, source);
+    }
+
+    #[test]
+    fn test_chunk_mojo() {
+        let mojo_code = r#"
+@value
+struct Greeter(String):
+    var name: String
+
+    fn __init__(out self, name: String):
+        self.name = name
+
+    fn greet(self) -> String:
+        return self.name
+
+
+trait Runner:
+    fn run(self): ...
+
+
+fn util() -> Int64:
+    return 1
+"#;
+
+        let chunks = chunk_language(mojo_code, ParseableLanguage::Mojo).unwrap();
+
+        assert!(
+            chunks
+                .iter()
+                .any(|chunk| chunk.chunk_type == ChunkType::Class
+                    && chunk.text.contains("struct Greeter")
+                    && chunk.text.contains("@value"))
+        );
+        assert!(chunks.iter().any(
+            |chunk| chunk.chunk_type == ChunkType::Class && chunk.text.contains("trait Runner")
+        ));
+        assert!(chunks.iter().any(|chunk| {
+            chunk.chunk_type == ChunkType::Function && chunk.text.contains("fn util")
+        }));
+
+        let method_chunk = chunks
+            .iter()
+            .find(|chunk| chunk.chunk_type == ChunkType::Method && chunk.text.contains("fn greet"))
+            .expect("method chunk present");
+        assert_eq!(method_chunk.metadata.ancestry, vec!["Greeter".to_string()]);
+
+        let util_chunk = chunks
+            .iter()
+            .find(|chunk| chunk.chunk_type == ChunkType::Function && chunk.text.contains("fn util"))
+            .expect("top level chunk");
+        assert!(util_chunk.metadata.ancestry.is_empty());
+    }
+
+    #[test]
+    fn test_mojo_query_matches_legacy() {
+        let source = r#"
+@value
+struct Example:
+    fn build(self) -> Example:
+        return self
+
+
+fn helper() -> Int64:
+    return 1
+"#;
+
+        assert_query_parity(ParseableLanguage::Mojo, source);
     }
 
     #[test]
